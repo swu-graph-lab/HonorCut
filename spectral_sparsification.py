@@ -44,7 +44,6 @@ class SpectralSparsifier:
         mask = D_S_vals > 1e-20
         D_S_inv_vals[mask] = 1.0 / D_S_vals[mask]
 
-
         T = self.steps
         l_range = torch.arange(1, T + 1, device=self.device)
 
@@ -100,11 +99,24 @@ class SpectralSparsifier:
                 u_active = curr[mask]
                 v_active = next_node[mask]
 
-                e_ids = g_dgl.edge_ids(u_active, v_active)
+                # =====================================================
+                # 核心修复 1: 过滤掉 random_walk 产生的 -1 (死胡同 Padding)
+                # =====================================================
+                valid_edge_mask = (u_active >= 0) & (v_active >= 0)
 
-                s_vals = g_dgl.edata['s'][e_ids]
+                u_valid = u_active[valid_edge_mask]
+                v_valid = v_active[valid_edge_mask]
 
-                acc_omega[mask] += (2.0 / s_vals)
+                if u_valid.size(0) > 0:
+                    e_ids = g_dgl.edge_ids(u_valid, v_valid)
+                    s_vals = g_dgl.edata['s'][e_ids]
+
+                    # 找到需要更新的有效样本的全局索引
+                    active_indices = mask.nonzero(as_tuple=True)[0]
+                    valid_indices = active_indices[valid_edge_mask]
+
+                    acc_omega[valid_indices] += (2.0 / s_vals)
+                # =====================================================
 
                 curr = next_node
 
@@ -117,6 +129,16 @@ class SpectralSparsifier:
 
         l_total = l_samples.float()
         new_weights = (2.0 * l_total * m) / (num_samples * omega_total)
+
+        # =====================================================
+        # 核心修复 2: 防止构建稀疏矩阵时索引越界
+        # 抛弃那些最终目的地停在 -1 (走到死胡同) 的无效采样边
+        # =====================================================
+        valid_paths = (n0_vals >= 0) & (n1_vals >= 0)
+        n0_vals = n0_vals[valid_paths]
+        n1_vals = n1_vals[valid_paths]
+        new_weights = new_weights[valid_paths]
+        # =====================================================
 
         new_row = n0_vals
         new_col = n1_vals

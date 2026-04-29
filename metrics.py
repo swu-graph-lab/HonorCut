@@ -2,7 +2,7 @@ import torch
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from sklearn.metrics import f1_score, accuracy_score, normalized_mutual_info_score, adjusted_rand_score
-from utils import get_label
+from utils import structural_alignment
 
 
 def best_map(true_labels, pred_labels):
@@ -23,13 +23,12 @@ def best_map(true_labels, pred_labels):
 
 
 def compute_all_metrics(true_labels, Y, args):
-    pred_labels_tensor, centroids = get_label(Y, capacity=args.ncluster, device=args.device)
-    pred_labels = pred_labels_tensor.cpu().numpy()
+    Y = structural_alignment(Y, args.ncluster, args.device)
 
-    if isinstance(true_labels, torch.Tensor):
-        true_labels = true_labels.cpu().numpy()
-    if isinstance(pred_labels, torch.Tensor):
-        pred_labels = pred_labels.cpu().numpy()
+    if isinstance(Y, torch.Tensor):
+        pred_labels = torch.argmax(Y, dim=1).cpu().numpy()
+    else:
+        pred_labels = np.argmax(Y, axis=1)
 
     nmi = normalized_mutual_info_score(true_labels, pred_labels)
     ari = adjusted_rand_score(true_labels, pred_labels)

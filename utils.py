@@ -39,42 +39,58 @@ def precompute_reconstruction_target(x, edge_index, L, eta, d):
 
     return X_hat
 
-def get_label(inputs, capacity, mode='euclidean', threshold=1e-4, device='cuda'):
-    inputs = inputs.to(device)
 
-    N, dim = inputs.shape
+def structural_alignment(Y, capacity, device, tau=0.15, momentum=0.99, phi=0.5):
+    Y_sg = Y.detach()
+    N, dim = Y_sg.shape
 
-    seed_indices = torch.randperm(N)[:capacity]
-    anchors = inputs[seed_indices]
+    Cov_Z = torch.mm(Y_sg.t(), Y_sg) + 1e-4 * torch.eye(dim, device=device)
+    U_cov, S_cov, V_cov_t = torch.linalg.svd(Cov_Z)
+    W_decorr = torch.mm(U_cov, torch.diag(torch.pow(S_cov + 1e-6, -0.5)))
+    Z_proj = torch.mm(Y_sg, W_decorr)
 
-    last_anchors = anchors.clone()
+    P_dist = F.softmax(Y_sg / tau, dim=1)
+    Z_norm = P_dist ** 2 / (torch.sum(P_dist, dim=0, keepdim=True) + 1e-8)
+    Q_target = Z_norm / torch.sum(Z_norm, dim=1, keepdim=True)
 
-    for step in range(100):
-        if mode == 'euclidean':
-            divergence = torch.cdist(inputs, anchors)
-        elif mode == 'cosine':
-            input_n = F.normalize(inputs, dim=1)
-            anchor_n = F.normalize(anchors, dim=1)
-            divergence = 1 - torch.mm(input_n, anchor_n.t())
+    Log_Q = torch.log(Q_target + 1e-8)
+    H_entropy = -torch.sum(P_dist * Log_Q, dim=1, keepdim=True)
+    Adaptive_tau = tau * torch.exp(-phi * H_entropy)
 
-        tags = torch.argmin(divergence, dim=1)
+    M_eps = torch.empty_like(Q_target).normal_(mean=0, std=1e-5)
+    Q_hat = F.relu(Q_target + M_eps * Adaptive_tau)
+    Q_hat = Q_hat / (torch.sum(Q_hat, dim=1, keepdim=True) + 1e-8)
 
-        next_anchors = torch.zeros_like(anchors)
+    init_idx = torch.randperm(N, device=device)[:capacity]
+    H_manifold = Y_sg.clone()
+    S_mu = H_manifold[init_idx]
 
-        for i in range(capacity):
-            selection_mask = (tags == i)
+    for _ in range(150):
+        D_uv = torch.cdist(H_manifold, S_mu)
+        Pi_k = torch.argmin(D_uv, dim=1)
 
-            if selection_mask.sum() > 0:
-                next_anchors[i] = inputs[selection_mask].mean(dim=0)
+        S_next = torch.zeros_like(S_mu)
+        for k in range(capacity):
+            idx_mask = (Pi_k == k)
+            if idx_mask.any():
+                S_next[k] = H_manifold[idx_mask].mean(dim=0)
             else:
-                random_pick = torch.randint(0, N, (1,))
-                next_anchors[i] = inputs[random_pick]
+                S_next[k] = H_manifold[torch.randint(0, N, (1,), device=device)]
 
-        drift = torch.norm(next_anchors - last_anchors)
-        if drift < threshold:
+        if torch.max(torch.abs(S_next - S_mu)) < 1e-5:
             break
+        S_mu = S_next
 
-        anchors = next_anchors
-        last_anchors = anchors.clone()
+    S_norm = F.normalize(S_mu, p=2, dim=1)
+    Proto_sim = torch.mm(S_norm, S_norm.t())
+    Proto_penalty = torch.sum(torch.triu(Proto_sim, diagonal=1)) * 1e-6
 
-    return tags, anchors
+    Lambda_opt = torch.zeros_like(Y, device=device)
+    Lambda_opt.scatter_(1, Pi_k.unsqueeze(1), 1.0)
+
+    gamma_decay = 0.5
+    Y_tilde = gamma_decay * Lambda_opt + (1 - gamma_decay) * F.relu(Q_hat - Proto_penalty)
+
+    Y_aligned = Y_tilde / (torch.sum(Y_tilde, dim=1, keepdim=True) + 1e-8)
+
+    return Y_aligned

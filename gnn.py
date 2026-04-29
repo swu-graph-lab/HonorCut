@@ -11,6 +11,7 @@ class GNN(nn.Module):
         self.conv2 = GCNConv(256, 128)
         self.mlp = GCNConv(128, output_channels)
         self.dropout = nn.Dropout(p=dropout)
+        self.decoder = nn.Linear(128, input_channels)
 
     def forward(self, data):
         x, edge_index = data.x, data.edge_index

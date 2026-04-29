@@ -60,7 +60,6 @@ def train(args, model, optimizer, data, nx_graph):
     X_hat = X_hat.to(args.device)
 
     model.train()
-    print("Starting training...")
 
     best_acc = 0.0
     best_nmi = 0.0
@@ -195,6 +194,9 @@ def clu_loss(H, args, W, d_W, d, d_orth):
     l_clu = l_c + args.lmbda * l_p
 
     return l_clu
+
+
+import torch
 
 
 def cluster_reconstruction_loss(Z, Y):

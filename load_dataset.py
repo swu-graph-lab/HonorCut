@@ -6,23 +6,24 @@ import os
 import scipy.sparse as sp
 
 from torch_geometric.data import Data
-import torch_geometric.transforms as T
+
+try:
+    from ogb.nodeproppred import DglNodePropPredDataset
+except ImportError:
+    DglNodePropPredDataset = None
 
 
 def load_external_dataset(dataset_name):
     data_dir = os.path.join('./dataset', dataset_name)
-
     print(f"Loading custom dataset '{dataset_name}' from {data_dir}...")
 
     attr_path = os.path.join(data_dir, 'attrs.npz')
     try:
         sparse_matrix = sp.load_npz(attr_path)
         x_np = sparse_matrix.toarray()
-
         x = torch.from_numpy(x_np).float()
         num_nodes = x.shape[0]
         print(f"  - Loaded attributes: {x.shape}")
-
     except Exception as e:
         print(f"Error loading {attr_path}: {e}")
         exit(1)
@@ -30,7 +31,6 @@ def load_external_dataset(dataset_name):
     edge_path = os.path.join(data_dir, 'edgelist.txt')
     try:
         edges_np = np.loadtxt(edge_path, dtype=int)
-
         edge_index = torch.from_numpy(edges_np.T).long()
         print(f"  - Loaded edges: {edge_index.shape[1]}")
     except Exception as e:
@@ -39,21 +39,32 @@ def load_external_dataset(dataset_name):
 
     label_path = os.path.join(data_dir, 'labels.txt')
     try:
-        labels_np = np.loadtxt(label_path, dtype=int)
+        with open(label_path, 'r') as f:
+            lines = f.readlines()
 
-        y = torch.full((num_nodes,), -1, dtype=torch.long)
+        parsed_data = []
+        max_label = -1
+        for line in lines:
+            parts = line.strip().split()
+            if not parts:
+                continue
 
-        node_indices = labels_np[:, 0]
-        node_labels = labels_np[:, 1]
+            node_id = int(parts[0])
+            labels = [int(lbl) for lbl in parts[1:]]
+            parsed_data.append((node_id, labels))
 
-        valid_mask = node_indices < num_nodes
-        valid_labels = torch.from_numpy(node_labels[valid_mask]).long()
-        y[node_indices[valid_mask]] = valid_labels
+            if labels:
+                max_label = max(max_label, max(labels))
 
-        unique_classes = torch.unique(valid_labels)
-        num_classes = len(unique_classes)
+        num_classes = max_label + 1
+        print(f"  - Detected Multi-label format. Number of Classes: {num_classes}")
 
-        print(f"Number of Clusters: {num_classes}")
+        y = torch.zeros((num_nodes, num_classes), dtype=torch.float)
+        for node_id, labels in parsed_data:
+            if node_id < num_nodes:
+                y[node_id, labels] = 1.0
+
+        print(f"  - Loaded labels shape: {y.shape}")
 
     except Exception as e:
         print(f"Error loading {label_path}: {e}")
@@ -68,50 +79,70 @@ def load_external_dataset(dataset_name):
     return dataset, nx_graph
 
 
-def prepare_data(args):
-    print(f"Start loading {args.dataset.upper()} dataset...")
+def DataLoader(name):
+    name = name.lower()
+    print(f"Loading {name} dataset...")
 
-    if args.dataset.lower() in ['arxiv']:
-        dataset, nx_graph = load_external_dataset(args.dataset)
+    if name in ['cora', 'citeseer', 'pubmed']:
+        dataset = dgl.data.CitationGraphDataset(name)
+        g = dataset[0]
+        g = dgl.to_bidirected(g, copy_ndata=True)
+        x = g.ndata['feat']
+        y = g.ndata['label']
+        u, v = g.edges()
+        edge_index = torch.stack([u, v], dim=0)
 
-        dataset = T.ToUndirected()(dataset)
-        T.NormalizeFeatures(dataset)
+        data = Data(x=x, edge_index=edge_index, y=y)
+        return data
 
-        print("")
-        return dataset, nx_graph
-
-    if args.dataset == 'Cora':
-        dataset = dgl.data.CoraGraphDataset()
-    elif args.dataset == 'CiteSeer':
-        dataset = dgl.data.CiteseerGraphDataset()
-    elif args.dataset == 'Pubmed':
-        dataset = dgl.data.PubmedGraphDataset()
-    elif args.dataset == 'Physics':
-        dataset = dgl.data.CoauthorPhysicsDataset()
-    elif args.dataset == 'Computer':
+    elif name == 'computer':
         dataset = dgl.data.AmazonCoBuyComputerDataset()
+        g = dataset[0]
+        g = dgl.to_bidirected(g, copy_ndata=True)
+        x = g.ndata['feat']
+        y = g.ndata['label']
+        u, v = g.edges()
+        edge_index = torch.stack([u, v], dim=0)
+        data = Data(x=x, edge_index=edge_index, y=y)
+        return data
+
+    elif name == 'physics':
+        dataset = dgl.data.CoauthorPhysicsDataset()
+        g = dataset[0]
+        g = dgl.to_bidirected(g, copy_ndata=True)
+        x = g.ndata['feat']
+        y = g.ndata['label']
+        u, v = g.edges()
+        edge_index = torch.stack([u, v], dim=0)
+        data = Data(x=x, edge_index=edge_index, y=y)
+        return data
+
+
+    elif name == 'arxiv':
+        if DglNodePropPredDataset is None:
+            raise ImportError("Please install ogb: `pip install ogb`")
+        print("Loading OGBN-Arxiv via OGB official loader...")
+        dataset_ogb = DglNodePropPredDataset(name='ogbn-arxiv', root='./dataset')
+        dgl_graph, labels = dataset_ogb[0]
+        x = dgl_graph.ndata.get('feat')
+        y = labels.squeeze()
+        src, dst = dgl_graph.edges()
+        edge_index = torch.stack([src, dst], dim=0)
+        del dgl_graph
+        del dataset_ogb
+        data = Data(x=x, edge_index=edge_index, y=y)
+        return data
+
     else:
-        print("No such dataset named", args.dataset)
-        exit(0)
+        raise ValueError(f"Dataset {name} not supported.")
 
-    dgl_graph = dataset[0]
 
-    nx_graph = dgl.to_networkx(dgl_graph, node_attrs=['feat', 'label'], edge_attrs=[])
-    nx_graph = nx_graph.to_undirected()
+def prepare_data(args):
+    data = DataLoader(args.dataset)
 
-    x = dgl_graph.ndata['feat']
-    y = dgl_graph.ndata['label']
+    edges = data.edge_index.t().numpy()
+    nx_graph = nx.Graph()
+    nx_graph.add_nodes_from(range(data.num_nodes))
+    nx_graph.add_edges_from(edges)
 
-    src, dst = dgl_graph.edges()
-    edge_index = torch.stack([src, dst], dim=0)
-
-    dataset = Data(x=x,
-                   edge_index=edge_index,
-                   y=y)
-
-    dataset = T.ToUndirected()(dataset)
-    T.NormalizeFeatures(dataset)
-
-    print("")
-
-    return dataset, nx_graph
+    return data, nx_graph
