@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "Please cite the associated paper when using this implementation."
+type: software
+title: "HonorCut implementation"
+repository-code: "https://github.com/swu-graph-lab/HonorCut"
+authors:
+  - family-names: "Li"
+    given-names: "Quanao"
+  - family-names: "Lin"
+    given-names: "Longlong"
+  - family-names: "Wang"
+    given-names: "Zeli"
+  - family-names: "Ni"
+    given-names: "Li"
+  - family-names: "Zhao"
+    given-names: "Jin"
+  - family-names: "Luo"
+    given-names: "Ruikun"
+  - family-names: "Li"
+    given-names: "Rong-Hua"
+preferred-citation:
+  type: conference-paper
+  title: "HonorCut: Higher-order Attributed Normalized Cut for Neural Attributed Graph Clustering"
+  authors:
+    - family-names: "Li"
+      given-names: "Quanao"
+    - family-names: "Lin"
+      given-names: "Longlong"
+    - family-names: "Wang"
+      given-names: "Zeli"
+    - family-names: "Ni"
+      given-names: "Li"
+    - family-names: "Zhao"
+      given-names: "Jin"
+    - family-names: "Luo"
+      given-names: "Ruikun"
+    - family-names: "Li"
+      given-names: "Rong-Hua"
+  year: 2027
+  conference:
+    name: "IEEE International Conference on Data Engineering (ICDE)"
+  notes: "Accepted for publication"
+  url: "https://icde2027.github.io/accepted-papers.html"
